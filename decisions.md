@@ -162,3 +162,29 @@ This document tracks all meaningful technical decisions, architecture choices, a
     *   **AlertBanner**: Smooth slide-in/out CSS transition with a dismiss button, requester info, and gradient dark-red background.
     *   **RequestListPanel**: Added a blurred backdrop overlay, critical count badge, and inline sort pill buttons.
 *   **Reasoning**: A consistent design language across all components reduces cognitive load in high-stress disaster scenarios. The cosmic aesthetic is cohesive with the COSMOS brand name and creates a strong first impression. Bottom sheet modals on mobile significantly improve one-handed usability on phones in field conditions.
+
+### [Bug Fix: Bundled Offline Map Tiles in Executable] - 2026-12-22
+
+*   **Context/Problem**: When running `cosmos-server.exe`, `/tiles/{z}/{x}/{y}.png` requests returned 404 because `tiles/**/*` was missing from `pkg.assets` in `backend/package.json` and `index.ts` only checked `__dirname/../tiles` inside the `pkg` snapshot.
+*   **Decision**:
+    *   Added `"tiles/**/*"` to `pkg.assets` in `backend/package.json`.
+    *   Updated `backend/src/index.ts` to check for an external `tiles/` directory next to `process.execPath` when packaged, falling back to the bundled snapshot tiles.
+*   **Reasoning**: Keeps `cosmos-server.exe` fully self-contained while allowing operators to swap in custom local tile sets next to the executable without rebuilding.
+
+### [Feature: Offline QR Code Network Sharing] - 2026-12-22
+
+*   **Context/Problem**: Typing LAN IP addresses and ports manually on phones is error-prone during onboarding.
+*   **Decision**:
+    *   Added `GET /api/network-info` and terminal QR printing on server startup in `backend/src/index.ts` using `qrcode`.
+    *   Created `ShareQRModal.tsx` and added a **Share Network QR Code** trigger on `Dashboard.tsx` using `qrcode.toDataURL()` client-side.
+*   **Reasoning**: Generating QR codes locally in both terminal and browser preserves the 100% offline constraint, and fetching `/api/network-info` ensures the QR always encodes the real LAN IP even if the host opened `localhost`.
+
+### [Feature: Local HTTPS & Immediate Node Location Sharing] - 2026-12-22
+
+*   **Context/Problem**: Phones connecting over plain `http://` LAN URLs were blocked from calling `navigator.geolocation` (`window.isSecureContext === false`), location tracking only started when opening `/map`, and `Map.tsx` filtered out the current user's own marker (`u.id !== userId`).
+*   **Decision**:
+    *   Added `backend/src/tls.ts` using `selfsigned` to generate and cache (`data/tls-cert.json`) a local TLS certificate with SAN entries for `localhost`, `127.0.0.1`, and active LAN IPv4 addresses, and switched `backend/src/index.ts` to serve `https://`.
+    *   Updated `socket.ts`, `ShareQRModal.tsx`, and `Map.tsx` to use protocol-relative URLs (`${window.location.protocol}//`) for sockets, API calls, and map tiles.
+    *   Moved `navigator.geolocation` tracking into `App.tsx` so location begins sharing immediately upon joining (queuing in `pendingLocation` until `socket` connects).
+    *   Added a `"You"` marker (`effectiveUserLocation`) and a manual **Pin My Location / Update My Pin** fallback button in `Map.tsx`.
+*   **Reasoning**: Serving local HTTPS unlocks real GPS on phones immediately after scanning the QR code, while the manual map-pin fallback guarantees every node can still share its position if GPS permission is denied or unavailable.

@@ -1,4 +1,4 @@
-import http from 'node:http'
+import https from 'node:https'
 import express from 'express'
 import { Server } from 'socket.io'
 import cors from 'cors'
@@ -6,6 +6,8 @@ import path from 'node:path'
 import os from 'node:os'
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import QRCode from 'qrcode'
+import { getOrCreateTlsCert } from './tls'
 import { initDb, upsertUser, updateLocation, updateStatus, setOnlineStatus, getAllUsers, getPublicUser, getUser } from './db'
 
 // Extend socket type to allow custom userName and userId property
@@ -62,7 +64,10 @@ const app = express()
 app.use(cors())
 
 // Serve offline map tiles FIRST — must come before the frontend static catch-all
-const tilesPath = path.join(__dirname, '../tiles')
+const isPkg = typeof (process as { pkg?: unknown }).pkg !== 'undefined'
+const externalTilesPath = path.join(path.dirname(process.execPath), 'tiles')
+const bundledTilesPath = path.join(__dirname, '../tiles')
+const tilesPath = isPkg && fs.existsSync(externalTilesPath) ? externalTilesPath : bundledTilesPath
 app.use('/tiles', express.static(tilesPath))
 app.use('/tiles', (_req, res) => res.status(404).end()) // prevent fallthrough to index.html
 
@@ -78,9 +83,7 @@ const DEFAULT_EXPIRY_MS = 24 * 60 * 60 * 1000;
 const ESCALATION_THRESHOLD_1_MS = 60 * 60 * 1000;
 const ESCALATION_THRESHOLD_2_MS = 120 * 60 * 60 * 1000;
 
-const server = http.createServer(app)
-
-const io = new Server(server, {
+const io = new Server({
     cors: {
         origin: '*',   // allow all origins — needed for LAN access
         methods: ['GET', 'POST'],
@@ -127,6 +130,15 @@ io.on('connection', (socket) => {
 
     // User updates
     socket.on('location-update', (data: { lat: number; lng: number }) => {
+        if (
+            !data ||
+            typeof data.lat !== 'number' ||
+            typeof data.lng !== 'number' ||
+            !Number.isFinite(data.lat) ||
+            !Number.isFinite(data.lng)
+        ) {
+            return
+        }
         updateLocation(socket.userId, data.lat, data.lng)
         io.emit('user-updated', getPublicUser(socket.userId))
     })
@@ -346,34 +358,69 @@ setInterval(() => {
     }
 }, EVALUATION_INTERVAL_MS);
 
-// Catch-all: serve React app for any unknown route (must be AFTER socket.io setup)
+const port = process.env.PORT || 3001
+
+// Collect non-internal IPv4 network URLs for LAN sharing and QR code generation
+const getNetworkUrls = () => {
+    const interfaces = os.networkInterfaces()
+    const urls: { name: string; ip: string; url: string }[] = []
+    for (const name of Object.keys(interfaces)) {
+        for (const iface of interfaces[name] ?? []) {
+            if (iface.family === 'IPv4' && !iface.internal) {
+                urls.push({ name, ip: iface.address, url: `https://${iface.address}:${port}` })
+            }
+        }
+    }
+    return urls
+}
+
+// Expose LAN URLs so browser clients (even on localhost) can render a scannable QR code
+app.get('/api/network-info', (_req, res) => {
+    const urls = getNetworkUrls()
+    const primary = urls[0] ?? { name: 'Local', ip: 'localhost', url: `https://localhost:${port}` }
+    res.json({
+        ip: primary.ip,
+        port,
+        url: primary.url,
+        urls,
+    })
+})
+
+// Catch-all: serve React app for any unknown route (must be AFTER socket.io and API routes)
 app.use((_req, res) => {
     res.sendFile(path.join(frontendDist, 'index.html'))
 })
 
-// Get local network IP to display on startup
-const getLocalIP = () => {
-    const interfaces = os.networkInterfaces()
-    for (const name of Object.keys(interfaces)) {
-        for (const iface of interfaces[name] ?? []) {
-            if (iface.family === 'IPv4' && !iface.internal) {
-                return iface.address
-            }
+async function startServer() {
+    const urls = getNetworkUrls()
+    const ips = urls.map(u => u.ip)
+    const { key, cert } = await getOrCreateTlsCert(ips)
+    const server = https.createServer({ key, cert }, app)
+    io.attach(server)
+
+    server.listen(port, async () => {
+        const ip = urls[0]?.ip ?? 'localhost'
+        const networkUrl = `https://${ip}:${port}`
+        console.log('╔════════════════════════════════════╗')
+        console.log('║         COSMOS CHAT SERVER         ║')
+        console.log('╠════════════════════════════════════╣')
+        console.log(`║  Local:   https://localhost:${port}    ║`)
+        console.log(`║  Network: ${networkUrl.padEnd(25)}║`)
+        console.log('║                                    ║')
+        console.log('║  Share the Network URL with others ║')
+        console.log('║  on the same WiFi or hotspot       ║')
+        console.log('╚════════════════════════════════════╝')
+
+        try {
+            const qr = await QRCode.toString(networkUrl, { type: 'terminal', small: true })
+            console.log(`\nScan to join (${networkUrl}):\n${qr}`)
+        } catch (err) {
+            console.warn('Could not render terminal QR code:', err)
         }
-    }
-    return 'localhost'
+    })
 }
 
-const port = process.env.PORT || 3001
-server.listen(port, () => {
-    const ip = getLocalIP()
-    console.log('╔════════════════════════════════════╗')
-    console.log('║         COSMOS CHAT SERVER         ║')
-    console.log('╠════════════════════════════════════╣')
-    console.log(`║  Local:   http://localhost:${port}     ║`)
-    console.log(`║  Network: http://${ip}:${port}   ║`)
-    console.log('║                                    ║')
-    console.log('║  Share the Network URL with others ║')
-    console.log('║  on the same WiFi or hotspot       ║')
-    console.log('╚════════════════════════════════════╝')
+startServer().catch((err) => {
+    console.error('Failed to start COSMOS server:', err)
+    process.exit(1)
 })

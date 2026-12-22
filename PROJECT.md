@@ -11,15 +11,15 @@
 3. [Directory Structure](#3-directory-structure)
 4. [Backend](#4-backend)
 5. [Frontend](#5-frontend)
-6. [Real-Time Communication Protocol](#6-real-time-communication-protocol-socketio-events)
-7. [Data Models and Types](#7-data-models--types)
-8. [In-Memory State](#8-in-memory-state-backend)
-9. [Map and Tile System](#9-map--tile-system)
-10. [Styling and Design System](#10-styling--design-system)
+6. [Real-Time Communication Protocol (Socket.io Events)](#6-real-time-communication-protocol-socketio-events)
+7. [Data Models & Types](#7-data-models--types)
+8. [Business Logic & Lifecycles](#8-business-logic--lifecycles)
+9. [Map & Tile System](#9-map--tile-system)
+10. [Styling & Design System](#10-styling--design-system)
 11. [Running the Application](#11-running-the-application)
-12. [Build and Packaging](#12-build--packaging)
-13. [Key Design Decisions](#13-key-design-decisions--constraints)
-14. [Known Issues and Gotchas](#14-known-issues--gotchas)
+12. [Build & Packaging](#12-build--packaging)
+13. [Key Design Decisions & Constraints](#13-key-design-decisions--constraints)
+14. [Known Issues & Gotchas](#14-known-issues--gotchas)
 
 ---
 
@@ -40,78 +40,88 @@ The critical design constraint is that **no internet connection is required**. B
 +----------------------------------------------------------+
 |                       LAN Network                        |
 |                                                          |
-|  +-------------+   HTTP/WebSocket   +----------------+  |
-|  |   Client A  | <----------------> |                |  |
-|  |  (Browser)  |                    |  Node.js       |  |
-|  +-------------+                    |  Server        |  |
-|                                     |  (Express +    |  |
-|  +-------------+   HTTP/WebSocket   |   Socket.io)   |  |
-|  |   Client B  | <----------------> |                |  |
-|  |  (Browser)  |                    |  Port: 3001    |  |
-|  +-------------+                    +----------------+  |
-|                                            |             |
-|                                  +---------+---------+   |
-|                                  |  Local Filesystem |   |
-|                                  |  - React dist/    |   |
-|                                  |  - Map tiles/     |   |
-|                                  +-------------------+   |
+|  +-------------+  HTTPS / WSS     +-------------------+  |
+|  |   Client A  | <--------------> |                   |  |
+|  |  (Browser)  |                  |  Node.js Server   |  |
+|  +-------------+                  |  (Express +       |  |
+|                                   |   Socket.io +     |  |
+|  +-------------+  HTTPS / WSS     |   Self-Signed TLS)|  |
+|  |   Client B  | <--------------> |  Port: 3001       |  |
+|  |  (Phone/QR) |                  +-------------------+  |
+|  +-------------+                            |            |
+|                                   +---------+---------+  |
+|                                   | Local Filesystem  |  |
+|                                   | - backend/public/ |  |
+|                                   | - backend/tiles/  |  |
+|                                   | - data/cosmos.json|  |
+|                                   | - data/tls-cert   |  |
+|                                   +-------------------+  |
 +----------------------------------------------------------+
 ```
 
-**The server acts as both a web server and a WebSocket broker:**
-- Serves the compiled React frontend SPA as static files.
+**The server acts as both a local HTTPS web server and a WebSocket broker:**
+- Serves the compiled React frontend SPA as static files from `backend/public/`.
 - Serves pre-downloaded map tiles as static files from the `/tiles` route.
-- Relays real-time messages (chat, pins) between connected clients via Socket.io.
-- Maintains in-memory state for chat history and map pins.
+- Prints a terminal QR code and exposes `/api/network-info` so clients can generate scannable LAN QR codes offline.
+- Relays real-time messages (chat, requests, resources, live user locations) between connected clients via Socket.io.
+- Persists user records in `data/cosmos.json` and TLS certificates in `data/tls-cert.json`.
 
 ---
 
 ## 3. Directory Structure
 
 ```
-COSMOS_PROJECT_APP/
-|-- decisions.md           # AI decision log (why changes were made)
-|-- FLOW.md                # Execution flow documentation
-|-- PROJECT.md             # This file
+COSMOS-main/
+|-- decisions.md                  # AI decision log (why changes were made)
+|-- FLOW.md                       # Execution flow documentation
+|-- PROJECT.md                    # This file
+|-- README.md                     # Quick-start overview
+|-- data/                         # Runtime persistence (when run via node)
+|   |-- cosmos.json               # Persisted user records
+|   `-- tls-cert.json             # Cached self-signed TLS cert for LAN HTTPS
 |
 |-- backend/
 |   |-- src/
-|   |   `-- index.ts       # THE ENTIRE BACKEND (single file)
-|   |-- tiles/             # Pre-downloaded offline map tiles (PNG files)
-|   |   |-- 11/            # Zoom level 11
-|   |   |-- 12/
-|   |   |-- 13/
-|   |   |-- 14/
-|   |   |-- 15/
-|   |   `-- 16/            # Zoom level 16 (most detailed)
-|   |-- dist/              # Compiled JS output (generated by tsc)
-|   |-- cosmos-server.exe  # Self-contained Windows executable
+|   |   |-- index.ts              # Express, HTTPS server, Socket.io, timers
+|   |   |-- db.ts                 # JSON file store for users
+|   |   |-- tls.ts                # Self-signed SAN cert generator/loader
+|   |   `-- shared/
+|   |       `-- types.ts          # Shared TypeScript interfaces
+|   |-- data/
+|   |   `-- resources.json        # Pre-seeded community resource aggregators
+|   |-- public/                   # Compiled React frontend assets served by Express
+|   |-- tiles/                    # Pre-downloaded offline map tiles (PNG files)
+|   |   |-- 11/ ... 16/           # Zoom levels 11 to 16
+|   |-- dist/                     # Compiled JS output (generated by tsc)
+|   |-- cosmos-server.exe         # Self-contained Windows executable
 |   |-- package.json
 |   |-- tsconfig.json
-|   `-- .env               # Environment variables (e.g., PORT)
+|   `-- .env                      # Environment variables (e.g., PORT)
 |
 `-- frontend/
     `-- cosmos/
         |-- src/
-        |   |-- main.tsx              # React entry point
-        |   |-- App.tsx               # Router + UsernamePrompt gatekeeper
-        |   |-- socket.ts             # Singleton Socket.io client
-        |   |-- index.css             # Global styles, design tokens, animations
-        |   |-- App.css               # Root element styles
+        |   |-- main.tsx                  # React entry point + Leaflet CSS
+        |   |-- App.tsx                   # Router, UsernamePrompt gatekeeper, global GPS
+        |   |-- socket.ts                 # Singleton Socket.io client
+        |   |-- utils.ts                  # Haversine distance, priority labels, mappings
+        |   |-- index.css                 # Global styles, design tokens, animations
+        |   |-- App.css                   # Root element styles
         |   `-- components/
-        |       |-- UsernamePrompt.tsx  # Global name entry screen
-        |       |-- Dashboard.tsx       # Landing/home page with live stats
-        |       |-- Chat.tsx            # Real-time chat with resource drawer
-        |       |-- Map.tsx             # Leaflet map, requests & resources
-        |       |-- AlertBanner.tsx     # Critical emergency global alert
-        |       |-- RequestModal.tsx    # New request form (bottom sheet)
-        |       |-- RequestCard.tsx     # Request detail card with actions
-        |       |-- RequestListPanel.tsx# Slide-in needs-help panel
-        |       `-- ResourceCard.tsx    # Resource detail + status update card
+        |       |-- UsernamePrompt.tsx    # Global name entry screen
+        |       |-- Dashboard.tsx         # Landing page with live stats + QR trigger
+        |       |-- ShareQRModal.tsx      # Offline LAN QR code generator modal
+        |       |-- Chat.tsx              # Real-time chat with resource drawer
+        |       |-- Map.tsx               # Leaflet map, requests, resources, live nodes
+        |       |-- AlertBanner.tsx       # Critical emergency global alert
+        |       |-- RequestModal.tsx      # New request form (bottom sheet)
+        |       |-- RequestCard.tsx       # Request detail card with nearby help
+        |       |-- RequestListPanel.tsx  # Slide-in needs-help panel
+        |       `-- ResourceCard.tsx      # Resource detail + status update card
         |-- public/
         |   `-- favicon.svg
-        |-- index.html           # HTML shell, Google Fonts, meta tags
-        |-- vite.config.ts       # Vite config with React + Tailwind plugins
+        |-- index.html
+        |-- vite.config.ts
         |-- package.json
         `-- tsconfig.json
 ```
@@ -122,71 +132,39 @@ COSMOS_PROJECT_APP/
 
 ### 4.1 Technology Stack
 
-| Technology    | Version  | Role                                         |
-|---------------|----------|----------------------------------------------|
-| Node.js       | >= 18    | Runtime                                      |
-| TypeScript    | ^7.0.2   | Language (compiled to JS via tsc)            |
-| Express       | ^5.2.1   | HTTP server, static file serving             |
-| Socket.io     | ^4.8.3   | Real-time bidirectional event communication  |
-| node:crypto   | built-in | Generates randomUUID() for message/pin IDs   |
-| node:os       | built-in | Detects local network IP on startup          |
-| pkg           | ^5.8.1   | Packages the entire app into a .exe          |
+| Technology    | Version  | Role                                              |
+|---------------|----------|---------------------------------------------------|
+| Node.js       | >= 18    | Runtime                                           |
+| TypeScript    | ^7.0.2   | Language (compiled to JS via tsc)                 |
+| Express       | ^5.2.1   | Web framework, static files, `/api/network-info`  |
+| Socket.io     | ^4.8.3   | Real-time bidirectional event communication       |
+| selfsigned    | ^5.5.0   | Generates local SAN TLS certificates for HTTPS    |
+| qrcode        | ^1.5.x   | Renders compact LAN QR code in terminal on startup|
+| node:https    | built-in | Serves local HTTPS required for mobile Geolocation|
+| node:crypto   | built-in | Generates `randomUUID()` for IDs                  |
+| node:os       | built-in | Detects local LAN IPv4 addresses on startup       |
+| pkg           | ^5.8.1   | Packages backend + assets into `cosmos-server.exe`|
 
-### 4.2 backend/src/index.ts — Annotated Walkthrough
+### 4.2 Backend Modules (`backend/src/`)
 
-This is the **only** backend source file.
+- **`index.ts`**: Configures Express static serving (`/tiles` before `public/`), `GET /api/network-info`, the SPA catch-all route, `https.createServer` + `io.attach(server)`, Socket.io handlers (chat, pins, requests, resources, user location/status), the 60-second request evaluation timer, and terminal QR output.
+- **`db.ts`**: Pure-JS JSON store (`data/cosmos.json`) tracking users, online state, and coordinates while stripping `medical_notes` before broadcasting `PublicUser` objects.
+- **`tls.ts`**: Generates and caches (`data/tls-cert.json`) a self-signed X.509 certificate with Subject Alternative Names (`localhost`, `127.0.0.1`, and all active LAN IPv4 addresses) so phones scanning the QR code get a Secure Context (`window.isSecureContext === true`) for Geolocation.
+- **`shared/types.ts`**: Shared TypeScript definitions imported by both backend and frontend.
 
-**Socket type augmentation (lines 10-14):**
+**Static File & Tile Resolution:**
 ```typescript
-declare module 'socket.io' {
-    interface Socket {
-        userName: string  // attach custom property to each socket
-    }
-}
+const isPkg = typeof (process as { pkg?: unknown }).pkg !== 'undefined'
+const externalTilesPath = path.join(path.dirname(process.execPath), 'tiles')
+const bundledTilesPath = path.join(__dirname, '../tiles')
+const tilesPath = isPkg && fs.existsSync(externalTilesPath) ? externalTilesPath : bundledTilesPath
+app.use('/tiles', express.static(tilesPath))
+app.use('/tiles', (_req, res) => res.status(404).end())
+
+const frontendDist = path.join(__dirname, '../public')
+app.use(express.static(frontendDist))
 ```
-Extends Socket.io's built-in type definitions so each socket can carry the connected user's name without TypeScript errors.
-
-**Type definitions (lines 16-17):**
-```typescript
-type ChatMessage = { id: string; name: string; message: string; timestamp: number }
-type Pin = { id: string; lat: number; lng: number; label: string; name: string; timestamp: number }
-```
-
-**In-memory stores (lines 20-22):**
-```typescript
-const chatHistory: ChatMessage[] = []
-const pins: Pin[] = []
-const MAX_HISTORY = 500  // oldest messages evicted when limit exceeded
-```
-> WARNING: All state is ephemeral. Restarting the server clears everything.
-
-**Static file serving (lines 27-31):**
-```typescript
-app.use(express.static(frontendDist))            // serves React SPA
-app.use('/tiles', express.static('../tiles'))     // serves map tiles
-```
-The frontend dist path `../../frontend/cosmos/dist` is relative to `backend/dist/index.js` (compiled output location), navigating up to the project root.
-
-**Socket.io CORS (lines 35-40):**
-```typescript
-cors: { origin: '*', methods: ['GET', 'POST'] }
-```
-Wildcard origin is intentional — required for LAN clients on different IP addresses.
-
-**Connection handler (lines 42-91):**
-On each new client connection:
-1. Reads `socket.handshake.query.name` for the username.
-2. Immediately emits `chat-history` and `pins-history` to the new client.
-3. Registers event handlers for: `request-chat-history`, `request-pins-history`, `user-message`, `add-pin`, `disconnect`.
-
-**Catch-all route (line 94):**
-```typescript
-app.get('/*splat', (_req, res) => res.sendFile(...'index.html'))
-```
-Enables React Router client-side routing. Must be registered AFTER Socket.io setup. Without this, refreshing on `/map` or `/chat` returns a 404.
-
-**Startup banner (lines 98-122):**
-Detects the machine's non-loopback IPv4 address via `os.networkInterfaces()` and prints both `localhost` and LAN `Network` URLs.
+When packaged into `cosmos-server.exe`, external `tiles/` next to the executable takes precedence if present; otherwise it serves the bundled `tiles/**/*` snapshot assets.
 
 ### 4.3 tsconfig.json
 
@@ -225,6 +203,7 @@ Node16 module resolution is required to support `node:http`, `node:os`, `node:cr
 | Socket.io-client   | ^4.8.3                    | Real-time WebSocket client    |
 | Leaflet            | ^1.9.4                    | Interactive map rendering     |
 | React-Leaflet      | ^5.0.0                    | React bindings for Leaflet    |
+| qrcode             | ^1.5.x                    | Client-side QR code generation|
 | Tailwind CSS       | v4 via @tailwindcss/vite  | Utility-first CSS framework   |
 
 ### 5.2 main.tsx — Entry Point
@@ -236,103 +215,59 @@ createRoot(document.getElementById('root')!).render(
 ```
 Also imports `leaflet/dist/leaflet.css` globally so Leaflet styles are available to all components.
 
-### 5.3 App.tsx — Router & Gatekeeper
+### 5.3 App.tsx — Router, Gatekeeper & Global Geolocation
 
-- Mounts the `<UsernamePrompt />` if the `chat-username` is not present in `localStorage`, effectively gating the entire application until the user identifies themselves.
-- Once the username is set, it reconnects the socket and renders three flat routes (no nested layouts):
+- Mounts `<UsernamePrompt />` if `chat-username` is not present in `localStorage`, gating the entire application until the user identifies themselves.
+- As soon as `username` is set, starts `navigator.geolocation.getCurrentPosition` + `watchPosition` globally (throttled to >20m movement or >15s interval) and queues `pendingLocation` until `socket.connected` so any user scanning the QR code shares their location immediately upon joining.
+- Mounts `<AlertBanner />` globally and renders three routes:
 ```
 /        -> <Dashboard />
-/map     -> <Map />
+/map     -> <Map userLocation={...} onSetUserLocation={...} />
 /chat    -> <Chat />
 ```
 
 ### 5.4 socket.ts — Singleton Socket Client
 
 ```typescript
-const name = localStorage.getItem('chat-username') || 'Anonymous'
-export const socket = io({ query: { name }, autoConnect: true })
+const backendUrl = window.location.port !== '3001'
+    ? `${window.location.protocol}//${window.location.hostname}:3001`
+    : window.location.origin
 ```
-- Evaluated **once** when first imported. The socket instance is shared across all components.
-- The username is read from `localStorage` at module load time.
-- Components that need a specific username update `socket.io.opts.query = { name: username }` before connecting.
-- `autoConnect: true` initiates connection immediately on module load. However, `Chat` calls `socket.connect()` manually after registering listeners to avoid race conditions.
+- Evaluated **once** when first imported, using `chat-username` and `chat-userid` from `localStorage`.
+- Includes a `generateId()` UUID v4 fallback when `crypto.randomUUID` is unavailable in non-secure contexts.
+- Routes to port `3001` automatically when running under Vite dev mode (`5173`), matching `window.location.protocol`.
 
-### 5.5 Dashboard.tsx
+### 5.5 Dashboard.tsx & ShareQRModal.tsx
 
-- Pure presentational component — no props, no state, no side effects, no socket usage.
-- Renders: app title ("COSMOS"), subtitle, two navigation buttons ("Open Map", "Join Chat Room").
-- Uses an absolutely positioned div with `blur-3xl` for the ambient radial glow effect.
+- `Dashboard.tsx` subscribes to `users-history`, `requests-history`, and `resources-history` to show live counts, quick-action intent buttons, navigation links, and a **Share Network QR Code** button.
+- `ShareQRModal.tsx` fetches `/api/network-info` (so it encodes the LAN IP even when viewed from `localhost`), renders a high-contrast QR code locally via `qrcode.toDataURL()`, allows switching across multiple network interfaces, and copies the URL with a non-HTTPS clipboard fallback.
 
-### 5.6 Chat.tsx — Most Complex Component (~224 lines)
+### 5.6 Chat.tsx
 
-**Local State:**
-| State       | Type        | Purpose                                             |
-|-------------|-------------|-----------------------------------------------------|
-| username    | string      | Read from localStorage (guaranteed by App.tsx).     |
-| message     | string      | Controlled input for message typing.                |
-| messages    | Message[]   | Array of all messages to display.                   |
-| connected   | boolean     | Mirrors socket connection state for UI feedback.    |
-
-**useEffect — Socket Setup (re-runs when `username` changes):**
-- Short-circuits with `return` if `username` is empty.
-- Updates socket query params.
-- Registers listeners: `connect`, `disconnect`, `chat-history`, `server-message`.
-- Emits `request-chat-history` (pulls current history explicitly).
-- Calls `socket.connect()` if not already connected.
-- Cleanup removes all four listeners on unmount.
-
-**useEffect — Auto-scroll (re-runs when `messages` changes):**
-- Calls `bottomRef.current?.scrollIntoView({ behavior: 'smooth' })` after every update.
-
-**handleSend():**
-1. Validates text non-empty and socket connected.
-2. Appends to local messages with `self: true` (optimistic update).
-3. Emits `user-message` to server.
-4. Clears input.
-
-**Message Bubble Styling:**
-- `self: true` -> right-aligned, cream (#FFFDD0) background.
-- `name === 'System'` -> italic, subtle/muted style.
-- All other -> left-aligned, dark background, sender name shown above.
+- Subscribes to `chat-history`, `server-message`, `requests-history`, and `resources-history`.
+- Uses optimistic UI for own messages (`self: true`, cream `#FFFDD0` bubbles).
+- Includes a sliding **Available Resources** drawer to share `OPEN`/`LIMITED` resources (or requests) inline as rich cards.
 
 ### 5.7 Map.tsx
 
-**ClickToAddPin (inner component):**
-- Uses Leaflet's `useMapEvents` hook.
-- On map click: calls `window.prompt()` for a label.
-- If label provided, emits `add-pin` via socket.
-- Returns null (renders nothing visually).
-
-**Map component:**
-- Reads username from `localStorage`.
-- `useEffect`: connects socket, registers `pins-history` + `pin-added` listeners, emits `request-pins-history`.
-- Default center: `[12.9109, 77.5223]` (Bangalore, India).
-- Zoom: min 13, max 16, default 16.
-- TileLayer URL: `http://${window.location.hostname}:3001/tiles/{z}/{x}/{y}.png`
-- **Leaflet icon fix**: `L.Icon.Default.mergeOptions({ iconUrl, iconRetinaUrl, shadowUrl })` with explicitly imported PNG assets. Required because Vite's bundler breaks Leaflet's internal dynamic image resolution.
-- Each pin renders a `<Marker>` with `<Tooltip>` (permanent, above marker) and `<Popup>` (on click, shows timestamp).
+- Accepts `userLocation` and `onSetUserLocation` from `App.tsx`.
+- Default center: `[12.9109, 77.5223]` (Bangalore, India); zoom min `13`, max `16`, default `16`.
+- TileLayer URL: `${window.location.protocol}//${window.location.hostname}:3001/tiles/{z}/{x}/{y}.png`.
+- Renders the current user's `"You"` marker (`effectiveUserLocation` from live GPS or stored server coordinates), all other online user markers (`u.id !== userId`), disaster requests (`RequestCard`), community resources (`ResourceCard`), and legacy pins.
+- Includes a **Pin My Location / Update My Pin** button so any user can tap the map to manually broadcast their location if GPS is denied or unavailable.
+- Includes global search, Priority/Category/Resource-Type filter toggles, a Legend popup, and the `<RequestListPanel />` drawer.
+- Applies `L.Icon.Default.mergeOptions()` so Leaflet default icons work cleanly under Vite.
 
 ### 5.8 vite.config.ts
 
 ```typescript
 plugins: [react(), tailwindcss()]
 ```
-Uses the new Tailwind CSS v4 Vite plugin. No `tailwind.config.js` file is needed.
+Uses the Tailwind CSS v4 Vite plugin (`server.host: true` and `server.fs.allow: ['../..']` for importing `backend/src/shared/types`).
 
 ### 5.9 index.css
 
-```css
-@import "tailwindcss";   /* Tailwind v4 syntax */
-:root {
-  --bg-primary: #0f172a;
-  --bg-secondary: #1e293b;
-  --text-primary: #f8fafc;
-  --text-muted: #94a3b8;
-  --accent-purple: #8b5cf6;
-  --accent-purple-hover: #7c3aed;
-}
-```
-CSS tokens defined here but most styling uses Tailwind utility classes directly in JSX.
+Defines `--bg-primary: #020617`, glassmorphism utilities, custom keyframes (`cosmos-fade-in`, `cosmos-slide-up`, `cosmos-float`, `cosmos-pulse-ring`, `cosmos-glow-pulse`), and dark Leaflet popup/tooltip overrides.
 
 ---
 
@@ -342,31 +277,36 @@ All payloads are plain JSON. The server uses the default Socket.io namespace (`/
 
 ### Client -> Server Events
 
-| Event                  | Payload                                       | Description                         |
-|------------------------|-----------------------------------------------|-------------------------------------|
-| user-message             | `{ message: string }`                         | Send a chat message                 |
-| add-pin                  | `{ lat: number, lng: number, label: string }` | Drop a new map pin                  |
+| Event                    | Payload                                       | Description                         |
+|--------------------------|-----------------------------------------------|-------------------------------------|
+| user-message             | `{ message: string, attachment?: ... }`       | Send a chat message                 |
+| add-pin                  | `{ lat: number, lng: number, label: string }` | Drop a legacy map pin               |
 | request-chat-history     | (none)                                        | Pull full chat history from server  |
 | request-pins-history     | (none)                                        | Pull full pins array from server    |
 | request-requests-history | (none)                                        | Pull full requests array            |
+| request-resources        | (none)                                        | Pull full resources array           |
 | create-request           | `Partial<DisasterRequest>`                    | Create a new disaster request       |
 | update-request           | `{ id: string, updates: Partial<...> }`       | Modify an existing request          |
-| location-update          | `{ lat: number, lng: number }`                | Send live geolocation tracking      |
+| update-resource          | `{ id: string, status: ResourceStatus }`      | Verify/update resource availability |
+| location-update          | `{ lat: number, lng: number }`                | Send live geolocation coordinates   |
+| status-update            | `{ status: UserStatus }`                      | Update user safety status           |
 | request-users-history    | (none)                                        | Pull full users array from server   |
 
 ### Server -> Client Events
 
-| Event          | Payload         | Who Receives           | Description                                  |
-|----------------|-----------------|------------------------|----------------------------------------------|
-| chat-history    | ChatMessage[]    | Requesting client only | Full chat history on connect or request       |
-| pins-history    | Pin[]            | Requesting client only | Full pins array on connect or request         |
-| server-message  | ChatMessage      | All EXCEPT sender      | A new chat message from another user          |
-| pin-added       | Pin              | ALL clients            | A new pin (including the client who placed it)|
-| requests-history| DisasterRequest[]| Requesting client only | Full requests array on connect or request     |
-| request-created | DisasterRequest  | ALL clients            | A new request has been added                  |
-| request-updated | DisasterRequest  | ALL clients            | An existing request has been updated          |
-| users-history   | PublicUser[]     | Requesting client only | Full users array on connect or request        |
-| user-updated    | PublicUser       | ALL clients            | An existing user updated location/status      |
+| Event            | Payload            | Who Receives           | Description                                  |
+|------------------|--------------------|------------------------|----------------------------------------------|
+| chat-history     | ChatMessage[]      | Requesting client only | Full chat history on connect or request      |
+| pins-history     | Pin[]              | Requesting client only | Full pins array on connect or request        |
+| server-message   | ChatMessage        | All EXCEPT sender      | A new chat message from another user         |
+| pin-added        | Pin                | ALL clients            | A new pin (including the client who placed it)|
+| requests-history | DisasterRequest[]  | Requesting client only | Full requests array on connect or request    |
+| request-created  | DisasterRequest    | ALL clients            | A new request has been added                 |
+| request-updated  | DisasterRequest    | ALL clients            | An existing request has been updated         |
+| resources-history| ResourceAggregator[]| Requesting client only| Full resources array on connect or request   |
+| resource-updated | ResourceAggregator | ALL clients            | A resource status/verification was updated   |
+| users-history    | PublicUser[]       | Requesting client only | Full users array on connect or request       |
+| user-updated     | PublicUser         | ALL clients            | A user connected, disconnected, or moved     |
 
 > NOTE: Chat uses `socket.broadcast.emit` (excludes sender) because the sender adds the message locally via optimistic update. Pins use `io.emit` (all clients) because Map has no local optimistic update.
 
@@ -456,8 +396,9 @@ The frontend utilizes a local Haversine distance calculator (`utils.ts`) to matc
 - **Sorting**: Matches are surfaced in the Request Card based on Availability (`OPEN` > `LIMITED`), Relevance, Distance, and Verification Age.
 
 ### 8.5 In-Memory & Persistent State (Backend)
-- **Users**: Persisted to `backend/data/cosmos.json` (pure JSON file store). Tracks identity across restarts.
-- **Resources**: Loaded statically from `backend/data/resources.json` on startup. Modifying status mutates memory but does *not* write back to JSON yet.
+- **Users**: Persisted to `data/cosmos.json` (pure JSON file store). Tracks identity and last known coordinates across restarts.
+- **TLS Certificate**: Persisted to `data/tls-cert.json` so the self-signed SAN certificate remains stable across restarts unless active LAN IPs change.
+- **Resources**: Loaded statically from `backend/data/resources.json` on startup. Modifying status mutates memory.
 - **Requests & Chat**: In-memory only. Restarting the server clears these arrays.
 
 
@@ -470,18 +411,18 @@ Map tiles follow the standard XYZ tile convention:
 backend/tiles/{zoom}/{x}/{y}.png
 ```
 
-Available zoom levels: **11 to 16**.
+Available zoom levels: **11 to 16** (1,219 tiles, ~27.6 MB).
 
 Tiles are served by Express at `/tiles/*` and consumed by the Leaflet TileLayer:
 ```
-http://${window.location.hostname}:3001/tiles/{z}/{x}/{y}.png
+${window.location.protocol}//${window.location.hostname}:3001/tiles/{z}/{x}/{y}.png
 ```
 
 Key points:
-- `window.location.hostname` is dynamic — always resolves to the same host serving the page.
-- Port is hardcoded to `3001`. If changed in `.env`, this line in `Map.tsx` must also be updated.
+- `window.location.protocol` and `window.location.hostname` adapt dynamically to HTTPS/HTTP and the LAN host serving the page.
+- Port is hardcoded to `3001` in `Map.tsx`. If changed in `.env`, `Map.tsx`, `socket.ts`, and `ShareQRModal.tsx` must stay aligned.
 - `errorTileUrl=""` suppresses broken-image errors for tiles outside the downloaded area.
-- Default map center `[12.9109, 77.5223]` is a specific area in Bangalore, India — the tile set should cover this region.
+- Default map center `[12.9109, 77.5223]` covers Bangalore, India.
 
 ---
 
@@ -514,31 +455,31 @@ Key points:
 ```powershell
 cd backend
 npm run dev
-# Compiles TypeScript and starts server at http://localhost:3001
+# Compiles TypeScript and starts HTTPS server at https://localhost:3001
 ```
 
 **Terminal 2 — Frontend:**
 ```powershell
 cd frontend/cosmos
 npm run dev
-# Starts Vite dev server at http://localhost:5173
+# Starts Vite dev server; socket.ts routes WebSockets to port 3001
 ```
-
-> WARNING: In dev mode, `socket.io-client` with `io()` (no URL) connects to the same origin as the page — port 5173, not the backend on 3001. Sockets will fail. For full testing, use production mode instead.
 
 ### Production Mode (Single Server — Recommended)
 
 ```powershell
-# Step 1: Build the frontend
+# Step 1: Build the frontend and copy into backend/public
 cd frontend/cosmos
-npm run build           # output -> frontend/cosmos/dist/
+npm run build
+Remove-Item -Recurse -Force ..\..\backend\public\*
+Copy-Item -Recurse -Force dist\* ..\..\backend\public\
 
 # Step 2: Compile and run the backend
-cd backend
+cd ..\..\backend
 npm run dev             # tsc + node dist/index.js
 ```
 
-Open `http://localhost:3001`. The backend serves the SPA and handles sockets.
+Open `https://localhost:3001` or scan the QR code (`https://<LAN-IP>:3001`).
 
 ### Using the Pre-built Executable
 
@@ -547,7 +488,7 @@ cd backend
 .\cosmos-server.exe
 ```
 
-Self-contained binary (no Node.js install required). Includes backend + frontend dist.
+Self-contained binary (no Node.js install required). Bundles backend, `public/` frontend assets, `data/resources.json`, and `tiles/` map tiles.
 
 ---
 
@@ -555,7 +496,7 @@ Self-contained binary (no Node.js install required). Includes backend + frontend
 
 ### Frontend Build
 - Command: `tsc -b && vite build` (in `frontend/cosmos/`)
-- Output: `frontend/cosmos/dist/`
+- Output: `frontend/cosmos/dist/` (sync to `backend/public/` for single-server & `.exe` serving)
 
 ### Backend Build
 - Command: `tsc` (in `backend/`)
@@ -563,23 +504,22 @@ Self-contained binary (no Node.js install required). Includes backend + frontend
 
 ### Windows Executable
 - Command: `npm run package` (in `backend/`)
-- Uses `pkg dist/index.js --target node18-win-x64 --output cosmos-server.exe`
-- Bundles Node.js runtime + compiled backend + all frontend `dist/**` assets
-- `pkg.assets` in `package.json` includes `../frontend/cosmos/dist/**/*`
+- Uses `pkg . --target node18-win-x64 --output cosmos-server.exe`
+- Bundles Node.js runtime + compiled backend + `pkg.assets`: `public/**/*`, `data/resources.json`, and `tiles/**/*`
 
 ---
 
 ## 13. Key Design Decisions & Constraints
 
-1. **Offline-first**: No CDN, no external API calls. All assets served locally.
-2. **Hybrid persistence**: Users are persisted using a local JSON file (`backend/data/cosmos.json`) to track identity and location across restarts without triggering native module issues in `pkg`. Chat/Pins remain in-memory for simplicity.
-3. **Single backend file**: Core server logic in one `index.ts`, with DB interactions in `db.ts`.
-4. **Username via query param**: Socket handshake carries the name — no auth flow needed.
-5. **Optimistic chat updates**: Messages appear instantly without waiting for server ack. Server only broadcasts to others.
-6. **Tiles hardcoded to port 3001**: Coupling point — must update `Map.tsx` if backend port changes.
-7. **Map center hardcoded to Bangalore**: If deploying elsewhere, update both tile files and the default center coordinate.
-8. **socket.ts singleton**: One shared socket across all components. `socket.off()` cleanup must be precise to avoid removing sibling component listeners.
-9. **History re-requests on mount**: Both `Chat` and `Map` explicitly emit history request events on mount to handle component remount cases.
+1. **Offline-first**: All UI assets, QR generation (`qrcode`), and map tiles are served locally with zero runtime external API dependencies.
+2. **Local HTTPS for Mobile GPS**: Self-signed SAN TLS certificates (`tls.ts` via `selfsigned`) give LAN clients a Secure Context so mobile browsers can share `navigator.geolocation` immediately upon joining.
+3. **Hybrid persistence**: Users (`data/cosmos.json`) and TLS certs (`data/tls-cert.json`) use pure-JS JSON files to stay `pkg`-compatible; chat/requests remain in memory.
+4. **Username & ID via query param**: Socket handshake carries name and persistent UUID from `localStorage`.
+5. **Optimistic chat updates**: Messages appear instantly locally; server broadcasts to others.
+6. **Port 3001 convention**: `Map.tsx`, `socket.ts`, and `ShareQRModal.tsx` target port `3001` when accessed from a different dev port.
+7. **Map center hardcoded to Bangalore**: Deploying elsewhere requires updating `tiles/` and `defaultCenter` in `Map.tsx`.
+8. **socket.ts singleton**: One shared socket across components; `socket.off()` cleanup must be precise.
+9. **History re-requests on mount**: Components explicitly emit history request events on mount to handle remounts.
 
 ---
 
@@ -587,8 +527,8 @@ Self-contained binary (no Node.js install required). Includes backend + frontend
 
 | Issue                                       | Detail                                                                                                   |
 |---------------------------------------------|----------------------------------------------------------------------------------------------------------|
-| Dev mode socket connects to wrong port      | `io()` without URL connects to Vite's port (5173), not the backend (3001). Use production mode for testing. |
-| Leaflet markers broken under Vite           | Vite's bundler breaks Leaflet's internal asset loading. Fixed by calling `L.Icon.Default.mergeOptions()`.|
+| Self-signed HTTPS browser warning           | LAN phones must accept the one-time certificate warning (*Show Details -> Visit* / *Proceed*) on first visit; GPS permission or the manual **Pin My Location** button handles node placement. |
+| Leaflet markers broken under Vite           | Fixed by calling `L.Icon.Default.mergeOptions()` with imported PNG assets.                               |
 | Single chatroom only                        | No multiple channels, no private messages.                                                               |
 
 ## 15. Unimplemented Features (For Next Phases)

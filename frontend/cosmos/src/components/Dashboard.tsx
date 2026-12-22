@@ -2,6 +2,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { socket } from '../socket';
 import type { DisasterRequest, ResourceAggregator } from '../../../../backend/src/shared/types';
+import { ShareQRModal } from './ShareQRModal';
 
 export function Dashboard() {
     const navigate = useNavigate();
@@ -9,6 +10,7 @@ export function Dashboard() {
     const [criticalCount, setCriticalCount] = useState(0);
     const [totalNeeds, setTotalNeeds] = useState(0);
     const [openResources, setOpenResources] = useState(0);
+    const [isQrOpen, setIsQrOpen] = useState(false);
 
     const username = localStorage.getItem('chat-username') || 'Responder';
     const userId = localStorage.getItem('chat-userid') || '';
@@ -162,11 +164,31 @@ export function Dashboard() {
                     </Link>
                 </div>
 
+                {/* ── Share QR Code ── */}
+                <button
+                    onClick={() => setIsQrOpen(true)}
+                    className="w-full flex items-center justify-between px-4 py-3.5 rounded-xl border border-indigo-500/20 bg-indigo-950/30 hover:bg-indigo-950/50 hover:border-indigo-400/35 text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/40 backdrop-blur-sm"
+                    aria-label="Show QR code to connect nearby devices"
+                >
+                    <div className="flex items-center gap-3">
+                        <span className="w-9 h-9 rounded-lg bg-indigo-500/15 border border-indigo-400/25 flex items-center justify-center text-lg">
+                            📱
+                        </span>
+                        <div>
+                            <div className="text-sm font-bold text-white">Share Network QR Code</div>
+                            <div className="text-[11px] text-slate-400">Scan on another device to join instantly</div>
+                        </div>
+                    </div>
+                    <span className="text-xs font-bold text-indigo-300">Show QR →</span>
+                </button>
+
                 {/* ── Footer ── */}
                 <p className="text-center text-slate-700 text-[10px] mt-4 tracking-wide">
                     Works offline · No internet required
                 </p>
             </div>
+
+            <ShareQRModal isOpen={isQrOpen} onClose={() => setIsQrOpen(false)} />
         </div>
     );
 }
