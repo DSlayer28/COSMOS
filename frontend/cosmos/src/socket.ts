@@ -22,7 +22,7 @@ if (!id) {
 // In production the page is served from the same origin as the backend (port 3001).
 // In dev (Vite at 5173) we must explicitly point at the backend port.
 const backendUrl = window.location.port !== '3001'
-    ? `http://${window.location.hostname}:3001`
+    ? `${window.location.protocol}//${window.location.hostname}:3001`
     : window.location.origin
 
 export const socket = io(backendUrl, {

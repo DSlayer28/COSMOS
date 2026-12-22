@@ -254,7 +254,19 @@ export function Map() {
                         </Marker>
                     ))}
 
-                    {/* Users */}
+                    {/* Current user ("You") */}
+                    {userLocation && (
+                        <Marker position={[userLocation.lat, userLocation.lng]} icon={createUserIcon(username)}>
+                            <Tooltip direction="top" offset={[0, -12]} className="user-tooltip opacity-100">
+                                <div className="text-center min-w-[70px]">
+                                    <div className="font-bold text-sm text-slate-100">{username} (You)</div>
+                                    <div className="text-[10px] text-emerald-400 mt-0.5">Live location</div>
+                                </div>
+                            </Tooltip>
+                        </Marker>
+                    )}
+
+                    {/* Other Users */}
                     {users.filter(u => u.is_online && u.lat !== null && u.lng !== null && u.id !== userId).map(user => (
                         <Marker key={user.id} position={[user.lat!, user.lng!]} icon={createUserIcon(user.name)}>
                             <Tooltip direction="top" offset={[0, -12]} className="user-tooltip opacity-100">
